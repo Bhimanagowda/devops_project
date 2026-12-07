@@ -1,0 +1,82 @@
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="#top" aria-label="Northstar home">
+      <span class="brand-mark">N</span>
+      <span class="brand-copy"><strong>northstar</strong><small>EDUCATION PORTAL</small></span>
+    </a>
+
+    <div class="nav-caption">WORKSPACE</div>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a class="nav-item" href="#overview"><span class="nav-icon">⌂</span>Overview</a>
+      <a class="nav-item active" href="#students" aria-current="page"><span class="nav-icon">▤</span>Students<span class="nav-count">{{ students.length }}</span></a>
+      <a class="nav-item" href="#performance"><span class="nav-icon">◫</span>Performance</a>
+      <a class="nav-item" href="#classes"><span class="nav-icon">▦</span>Classes</a>
+    </nav>
+
+    <div class="sidebar-bottom">
+      <div class="help-card"><span class="help-spark">✦</span><strong>Need a hand?</strong><p>Visit our help center for tips and support.</p><a href="mailto:support@northstar.edu">Get support <span>↗</span></a></div>
+      <div class="profile"><div class="avatar">AD</div><div class="profile-copy"><strong>Admin Desk</strong><span>School administrator</span></div><span class="profile-more">•••</span></div>
+    </div>
+  </aside>
+
+  <main class="main-content" id="top">
+    <header class="topbar">
+      <div class="breadcrumb">Workspace <span>/</span> <strong>Students</strong></div>
+      <div class="topbar-right"><span class="today"><span class="today-dot"></span>Academic year 2025–26</span><button class="icon-button" type="button" aria-label="Notifications">♧<i></i></button><div class="top-avatar">AD</div></div>
+    </header>
+
+    <div class="page-wrap">
+      <section class="welcome-row" id="overview">
+        <div><div class="eyebrow"><span class="eyebrow-line"></span>YOUR SCHOOL, AT A GLANCE</div><h1>Good morning, Admin <span class="wave">✳</span></h1><p class="page-subtitle">Here’s what’s happening with your students today.</p></div>
+        <div class="date-chip"><span>◷</span> Monday, December 7</div>
+      </section>
+
+      <section class="stats-grid" aria-label="Student overview">
+        <article class="stat-card"><div class="stat-top"><span class="stat-label">Total students</span><span class="stat-icon indigo">♙</span></div><div class="stat-value">{{ students.length }}<span class="stat-context">enrolled</span></div><div class="stat-foot"><span class="stat-dot indigo-dot"></span> Across all classes</div></article>
+        <article class="stat-card"><div class="stat-top"><span class="stat-label">Average score</span><span class="stat-icon teal">◉</span></div><div class="stat-value">{{ averageScore }}<small>%</small></div><div class="stat-foot"><span class="stat-dot teal-dot"></span> Across both subjects</div></article>
+        <article class="stat-card"><div class="stat-top"><span class="stat-label">Passing students</span><span class="stat-icon amber">✓</span></div><div class="stat-value">{{ passingCount }}<span class="stat-context">of {{ students.length }}</span></div><div class="stat-foot"><span class="stat-dot amber-dot"></span> Based on recorded results</div></article>
+      </section>
+
+      <section class="content-grid" id="students">
+        <article class="panel roster-panel">
+          <div class="panel-heading"><div><div class="section-kicker">STUDENT DIRECTORY</div><h2>All students <span class="count-pill">{{ students.length }}</span></h2><p class="panel-description">Manage student records and academic results.</p></div><button class="refresh-button" type="button" (click)="loadStudents()" aria-label="Refresh student list">↻</button></div>
+
+          <div class="table-toolbar"><div class="table-search"><span>⌕</span><input type="search" placeholder="Search students..." aria-label="Search students" [(ngModel)]="searchTerm" name="searchTerm"></div><div class="table-meta"><span class="live-dot"></span> Live records</div></div>
+
+          <div class="table-scroll"><table>
+            <thead><tr><th>STUDENT</th><th>CLASS</th><th>SUBJECT 1</th><th>SUBJECT 2</th><th>RESULT</th><th><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+              <tr *ngFor="let student of filteredStudents; let i = index">
+                <td><div class="student-cell"><span class="student-avatar" [ngClass]="'tone-' + (i % 5)">{{ student.student_name.charAt(0).toUpperCase() }}</span><div class="student-info"><strong>{{ student.student_name }}</strong><span *ngIf="student.pending" class="pending-label">Saving...</span><span *ngIf="!student.pending">Student ID · {{ student.id }}</span></div></div></td>
+                <td><span class="class-pill">{{ student.class_name }}</span></td>
+                <td><span class="mark-value">{{ student.subject1_mark }}</span><span class="mark-total"> / 100</span></td>
+                <td><span class="mark-value">{{ student.subject2_mark }}</span><span class="mark-total"> / 100</span></td>
+                <td><span class="result-pill" [class.result-pass]="student.result.toLowerCase().includes('pass')" [class.result-other]="!student.result.toLowerCase().includes('pass')"><span></span>{{ student.result }}</span></td>
+                <td><div class="row-actions"><button class="row-action" type="button" [disabled]="student.pending" (click)="getStudent(student.id)" title="View student" aria-label="View {{ student.student_name }}">↗</button><button class="row-action" type="button" [disabled]="student.pending" (click)="editStudent(student)" title="Edit student" aria-label="Edit {{ student.student_name }}">✎</button><button class="row-action delete-action" type="button" [disabled]="student.pending" (click)="deleteStudent(student.id)" title="Delete student" aria-label="Delete {{ student.student_name }}">⌫</button></div></td>
+              </tr>
+              <tr *ngIf="filteredStudents.length === 0"><td colspan="6"><div class="empty-state"><span>⌕</span><strong>{{ students.length ? 'No matching students' : 'Your roster is ready' }}</strong><p>{{ students.length ? 'Try a different name or class.' : 'Add your first student to get started.' }}</p></div></td></tr>
+            </tbody>
+          </table></div>
+          <div class="table-footer"><span>Showing <strong>{{ filteredStudents.length }}</strong> of <strong>{{ students.length }}</strong> students</span><span class="footer-note"><span class="live-dot"></span> {{ hasPendingChanges ? 'Syncing changes...' : 'Up to date' }}</span></div>
+        </article>
+
+        <aside class="panel form-panel" id="classes">
+          <div class="form-heading"><div class="form-icon">{{ editingId === null ? '+' : '✎' }}</div><div><div class="section-kicker">{{ editingId === null ? 'NEW RECORD' : 'UPDATE RECORD' }}</div><h2>{{ editingId === null ? 'Add a student' : 'Edit student' }}</h2></div></div>
+          <p class="panel-description form-intro">{{ editingId === null ? 'Enter student details to add them to your directory.' : 'Update the details below and save your changes.' }}</p>
+          <form (ngSubmit)="saveStudent()">
+            <label class="field-label" for="student-name">Student name</label><div class="input-wrap"><span class="input-icon">♙</span><input id="student-name" name="student_name" [(ngModel)]="form.student_name" placeholder="e.g. Olivia Martin" required></div>
+            <label class="field-label" for="class-name">Class</label><div class="input-wrap"><span class="input-icon">▦</span><input id="class-name" name="class_name" [(ngModel)]="form.class_name" placeholder="e.g. Grade 10A" required></div>
+            <div class="marks-label"><label class="field-label" for="subject-one">Subject 1 mark</label><span>OUT OF 100</span></div><div class="input-wrap"><span class="input-icon">◈</span><input id="subject-one" name="subject1_mark" type="number" min="0" max="100" [(ngModel)]="form.subject1_mark" placeholder="0 – 100" required><span class="input-suffix">pts</span></div>
+            <div class="marks-label"><label class="field-label" for="subject-two">Subject 2 mark</label><span>OUT OF 100</span></div><div class="input-wrap"><span class="input-icon">◈</span><input id="subject-two" name="subject2_mark" type="number" min="0" max="100" [(ngModel)]="form.subject2_mark" placeholder="0 – 100" required><span class="input-suffix">pts</span></div>
+            <div class="form-actions"><button class="primary-button" type="submit"><span>{{ editingId === null ? '+' : '✓' }}</span>{{ editingId === null ? 'Add student' : 'Save changes' }}<span class="button-arrow">→</span></button><button class="cancel-button" *ngIf="editingId !== null" type="button" (click)="cancelEdit()">Cancel</button></div>
+          </form>
+          <div class="form-note"><span>✦</span> Student results are calculated automatically.</div>
+        </aside>
+      </section>
+
+      <div class="toast success-toast" *ngIf="message"><span class="toast-check">✓</span><span>{{ message }}</span><button type="button" aria-label="Dismiss message" (click)="message = ''">×</button></div>
+      <div class="toast error-toast" *ngIf="error"><span class="toast-error">!</span><span>{{ error }}</span><button type="button" aria-label="Dismiss error" (click)="error = ''">×</button></div>
+      <footer class="page-footer"><span>© 2025 Northstar Education</span><span>Made for brighter futures <span class="footer-star">✦</span></span></footer>
+    </div>
+  </main>
+</div>
