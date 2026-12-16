@@ -36,6 +36,15 @@ export class App implements OnInit {
   message = '';
   error = '';
   searchTerm = '';
+  mobileMenuOpen = false;
+
+  toggleMobileMenu(): void {
+    this.mobileMenuOpen = !this.mobileMenuOpen;
+  }
+
+  closeMobileMenu(): void {
+    this.mobileMenuOpen = false;
+  }
 
   get filteredStudents(): Student[] {
     const query = this.searchTerm.trim().toLowerCase();

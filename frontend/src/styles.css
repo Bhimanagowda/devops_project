@@ -4,6 +4,90 @@ button,input { font:inherit; }
 button:focus-visible,a:focus-visible,input:focus-visible { outline:2px solid #5ab68d; outline-offset:2px; }
 ::selection { color:#173929; background:#c5e9d5; }
 
+/* Mobile presentation is additive; the existing desktop rules remain in place. */
+.mobile-header,.mobile-drawer,.mobile-scrim,.mobile-student-list { display:none; }
+@media (max-width:767px) {
+  html,body { width:100%; min-width:320px; overflow-x:hidden; }
+  .app-shell { display:block; width:100%; overflow:hidden; }
+  .sidebar,.topbar { display:none; }
+  .mobile-header { position:sticky; top:0; z-index:8; display:flex; height:64px; align-items:center; justify-content:space-between; padding:0 17px; border-bottom:1px solid #e9ecf1; background:#fff; }
+  .mobile-header .brand { gap:10px; padding:0; color:#182235; }
+  .mobile-header .brand-mark { width:35px; height:35px; border-radius:11px; font-size:18px; }
+  .mobile-header .brand-copy strong { font-size:16px; }
+  .mobile-header .brand-copy small { font-size:7px; }
+  .mobile-menu-button { display:flex; width:44px; height:44px; flex-direction:column; align-items:center; justify-content:center; gap:5px; border:1px solid #e8ebf0; border-radius:9px; background:#fff; cursor:pointer; }
+  .mobile-menu-button span { width:19px; height:2px; border-radius:2px; background:#344156; }
+  .mobile-scrim { position:fixed; inset:64px 0 0; z-index:7; display:block; width:100%; border:0; background:#111b2d66; }
+  .mobile-drawer { position:fixed; inset:64px auto 0 0; z-index:9; display:flex; width:min(290px,85vw); flex-direction:column; gap:5px; padding:20px 16px; background:#111b2d; box-shadow:12px 12px 30px #101b2d26; transform:translateX(-105%); transition:transform .22s ease; }
+  .mobile-drawer.open { transform:translateX(0); }
+  .mobile-drawer .nav-caption { display:block; margin:8px 11px 10px; font-size:9px; }
+  .mobile-drawer .nav-item { min-height:48px; font-size:13px; }
+  .mobile-drawer .nav-item:not(.active) { font-size:13px; }
+  .mobile-drawer .nav-icon { flex:none; }
+  .mobile-drawer .nav-count { position:static; margin-left:auto; font-size:10px; }
+  .mobile-drawer-help { margin-top:auto; padding:15px; border:1px solid #26354a; border-radius:10px; color:#eff5fa; background:#1a2940; font-size:12px; }
+  .mobile-drawer-help p { margin:7px 0 10px; color:#94a2b7; font-size:11px; line-height:1.5; }
+  .mobile-drawer-help a { color:#a9e2c8; font-size:11px; text-decoration:none; }
+  .main-content { width:100%; min-height:calc(100vh - 64px); margin:0; }
+  .page-wrap { width:100%; max-width:none; padding:22px 24px 17px; }
+  .welcome-row { gap:9px; margin-bottom:17px; }
+  .welcome-row h1 { font-size:23px; }
+  .page-subtitle { font-size:12px; line-height:1.5; }
+  .date-chip { font-size:11px; }
+  .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-bottom:15px; }
+  .stat-card { min-height:105px; padding:12px; }
+  .stat-card:last-child { grid-column:1/-1; }
+  .stat-label { font-size:10px; }
+  .stat-value { font-size:23px; }
+  .stat-foot { font-size:9px; }
+  .content-grid { grid-template-columns:minmax(0,1fr); gap:13px; }
+  .panel { min-width:0; border-radius:12px; }
+  .panel-heading { padding:17px 15px 14px; }
+  .panel-heading h2 { font-size:16px; }
+  .panel-description { font-size:11px; line-height:1.5; }
+  .table-toolbar { gap:10px; padding:11px 14px; }
+  .table-search { width:100%; height:40px; }
+  .table-search input { font-size:12px; }
+  .table-meta { flex:none; font-size:0; }
+  .table-meta .live-dot { width:8px; height:8px; }
+  .table-scroll { display:none; }
+  .mobile-student-list { display:grid; gap:10px; padding:11px 12px 3px; }
+  .mobile-student-card { min-width:0; padding:14px; border:1px solid #edf0f3; border-radius:10px; background:#fff; }
+  .mobile-student-heading { display:flex; min-width:0; align-items:center; gap:10px; }
+  .mobile-student-heading .student-avatar { width:38px; height:38px; flex:none; border-radius:11px; font-size:13px; }
+  .mobile-student-heading .student-info { min-width:0; gap:4px; }
+  .mobile-student-heading .student-info strong { overflow:hidden; color:#344156; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+  .mobile-student-heading .student-info span { font-size:10px; }
+  .mobile-student-heading .result-pill { flex:none; margin-left:auto; padding:5px 7px; font-size:9px; }
+  .mobile-student-details { display:grid; grid-template-columns:1.2fr 1fr 1fr; gap:7px; margin-top:14px; padding:11px 0; border-top:1px solid #f0f1f4; border-bottom:1px solid #f0f1f4; }
+  .mobile-student-details>span { display:grid; gap:5px; color:#929ba8; font-size:9px; }
+  .mobile-student-details strong { overflow:hidden; color:#46546a; font-size:12px; font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
+  .mobile-student-details small { color:#a2aab5; font-size:9px; font-weight:400; }
+  .mobile-student-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:11px; }
+  .mobile-action { min-height:40px; border:1px solid #e5e9ed; border-radius:7px; color:#536075; background:#fff; font-size:11px; font-weight:600; cursor:pointer; }
+  .mobile-action:hover { color:#357e62; background:#eff7f3; }
+  .mobile-delete-action { color:#a65f58; }
+  .mobile-action:disabled { opacity:.45; cursor:wait; }
+  .mobile-empty-state { padding:19px 0; }
+  .table-footer { gap:8px; padding:12px 14px; font-size:9px; }
+  .footer-note { flex:none; }
+  .form-panel { padding:17px 15px 14px; }
+  .form-panel form { display:block; }
+  .form-heading h2 { font-size:16px; }
+  .form-intro { margin:12px 0 14px; font-size:11px; }
+  .field-label { margin:14px 0 7px; font-size:11px; }
+  .input-wrap { height:46px; padding:0 11px; border-radius:8px; }
+  .input-icon { font-size:15px; }
+  .input-wrap input { font-size:14px; }
+  .marks-label>span { font-size:8px; }
+  .form-actions { display:grid; grid-template-columns:1fr; gap:8px; margin-top:18px; }
+  .primary-button { min-height:46px; height:auto; font-size:13px; }
+  .cancel-button { min-height:44px; font-size:12px; }
+  .form-note { font-size:9px; line-height:1.45; }
+  .page-footer { gap:8px; padding-top:18px; font-size:8px; }
+  .toast { right:12px; bottom:12px; left:12px; max-width:none; font-size:11px; }
+}
+
 :host { display:block; min-height:100vh; color:#182235; font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
 * { box-sizing:border-box; }
 .app-shell { min-height:100vh; display:flex; background:#f6f7fb; }
