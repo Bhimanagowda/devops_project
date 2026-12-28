@@ -1,0 +1,143 @@
+<div class="app-shell">
+  <header class="mobile-header">
+    <a class="brand" href="#top" aria-label="Northstar home" (click)="closeMobileMenu()">
+      <span class="brand-mark">N</span>
+      <span class="brand-copy"><strong>northstar</strong><small>EDUCATION PORTAL</small></span>
+    </a>
+    <button class="mobile-menu-button" type="button" (click)="toggleMobileMenu()" [attr.aria-expanded]="mobileMenuOpen" aria-controls="mobile-navigation" [attr.aria-label]="mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'">
+      <span></span><span></span><span></span>
+    </button>
+  </header>
+  <button class="mobile-scrim" *ngIf="mobileMenuOpen" type="button" aria-label="Close navigation menu" (click)="closeMobileMenu()"></button>
+  <nav class="mobile-drawer" id="mobile-navigation" [class.open]="mobileMenuOpen" aria-label="Mobile navigation" [attr.aria-hidden]="!mobileMenuOpen">
+    <div class="nav-caption">WORKSPACE</div>
+    <a class="nav-item" href="#overview" (click)="closeMobileMenu()"><span class="nav-icon">⌂</span>Overview</a>
+    <a class="nav-item active" href="#students" aria-current="page" (click)="closeMobileMenu()"><span class="nav-icon">▤</span>Students<span class="nav-count">{{ students.length }}</span></a>
+    <a class="nav-item" href="#performance" (click)="closeMobileMenu()"><span class="nav-icon">◫</span>Performance</a>
+    <a class="nav-item" href="#classes" (click)="closeMobileMenu()"><span class="nav-icon">▦</span>Classes</a>
+    <div class="mobile-drawer-help"><strong>Need a hand?</strong><p>Visit our help center for tips and support.</p><a href="mailto:support@northstar.edu">Get support ↗</a></div>
+  </nav>
+  <aside class="sidebar">
+    <a class="brand" href="#top" aria-label="Northstar home">
+      <span class="brand-mark">N</span>
+      <span class="brand-copy"><strong>northstar</strong><small>EDUCATION PORTAL</small></span>
+    </a>
+
+    <div class="nav-caption">WORKSPACE</div>
+    <nav class="main-nav" aria-label="Main navigation">
+      <a class="nav-item" href="#overview"><span class="nav-icon">⌂</span>Overview</a>
+      <a class="nav-item active" href="#students" aria-current="page"><span class="nav-icon">▤</span>Students<span class="nav-count">{{ students.length }}</span></a>
+      <a class="nav-item" href="#performance"><span class="nav-icon">◫</span>Performance</a>
+      <a class="nav-item" href="#classes"><span class="nav-icon">▦</span>Classes</a>
+    </nav>
+
+    <div class="sidebar-bottom">
+      <div class="help-card"><span class="help-spark">✦</span><strong>Need a hand?</strong><p>Visit our help center for tips and support.</p><a href="mailto:support@northstar.edu">Get support <span>↗</span></a></div>
+      <div class="profile"><div class="avatar">AD</div><div class="profile-copy"><strong>Admin Desk</strong><span>School administrator</span></div><span class="profile-more">•••</span></div>
+    </div>
+  </aside>
+
+  <main class="main-content" id="top">
+    <header class="topbar">
+      <div class="breadcrumb">Workspace <span>/</span> <strong>Students</strong></div>
+      <div class="topbar-right"><span class="today"><span class="today-dot"></span>Academic year 2025–26</span><div class="top-avatar">AD</div><button class="signout-button" type="button" (click)="signOut()" [disabled]="auth.busy()">Sign out</button></div>
+    </header>
+
+    <div class="page-wrap">
+      <section class="welcome-row" id="overview">
+        <div><div class="eyebrow"><span class="eyebrow-line"></span>YOUR SCHOOL, AT A GLANCE</div><h1>Student Management System - CI/CD Test</h1><p class="page-subtitle">Here’s what’s happening with your students today.</p></div>
+        <div class="date-chip"><span>◷</span> Monday, December 7</div>
+      </section>
+
+      <section class="stats-grid" aria-label="Student overview">
+        <article class="stat-card"><div class="stat-top"><span class="stat-label">Total students</span><span class="stat-icon indigo">♙</span></div><div class="stat-value">{{ students.length }}<span class="stat-context">enrolled</span></div><div class="stat-foot"><span class="stat-dot indigo-dot"></span> Across all classes</div></article>
+        <article class="stat-card"><div class="stat-top"><span class="stat-label">Average score</span><span class="stat-icon teal">◉</span></div><div class="stat-value">{{ averageScore }}<small>%</small></div><div class="stat-foot"><span class="stat-dot teal-dot"></span> Across both subjects</div></article>
+        <article class="stat-card"><div class="stat-top"><span class="stat-label">Passing students</span><span class="stat-icon amber">✓</span></div><div class="stat-value">{{ passingCount }}<span class="stat-context">of {{ students.length }}</span></div><div class="stat-foot"><span class="stat-dot amber-dot"></span> Based on recorded results</div></article>
+      </section>
+
+      <section class="content-grid" id="students">
+        <article class="panel roster-panel">
+          <div class="panel-heading"><div><div class="section-kicker">STUDENT DIRECTORY</div><h2>All students <span class="count-pill">{{ students.length }}</span></h2><p class="panel-description">Each row contains one profile image, one marks card, and one student video.</p></div><button class="refresh-button" type="button" (click)="loadStudents()" aria-label="Refresh student list">↻</button></div>
+          <div class="table-toolbar"><div class="table-search"><span>⌕</span><input type="search" placeholder="Search students..." aria-label="Search students" [(ngModel)]="searchTerm" name="searchTerm"></div><div class="table-meta"><span class="live-dot"></span> Live records</div></div>
+          <div class="table-scroll"><table class="student-directory-table">
+            <thead><tr><th>STUDENT</th><th>PROFILE IMAGE</th><th>MARKS CARD</th><th>VIDEO</th><th>CLASS</th><th>SUBJECT 1</th><th>SUBJECT 2</th><th>RESULT</th><th>ACTIONS</th></tr></thead>
+            <tbody>
+              <ng-container *ngFor="let student of filteredStudents; let i = index">
+                <tr>
+                  <td><div class="student-cell"><span class="student-avatar" [ngClass]="'tone-' + (i % 5)">{{ student.student_name.charAt(0).toUpperCase() }}</span><div class="student-info"><strong>{{ student.student_name }}</strong><span *ngIf="student.pending" class="pending-label">Saving...</span><span *ngIf="!student.pending">Student ID · {{ student.id }}</span></div></div></td>
+                  <td><div class="directory-file-summary">
+                    <button class="profile-thumbnail" type="button" *ngIf="getStudentFile(student.id, 'profile').available && getStudentFile(student.id, 'profile').url" (click)="openStudentFile(student.id, 'profile')" aria-label="View profile image for {{ student.student_name }}"><img [src]="getStudentFile(student.id, 'profile').url" [alt]="student.student_name + ' profile'" (error)="refreshProfileThumbnail(student.id)"></button>
+                    <span class="table-file-placeholder profile-placeholder" *ngIf="!getStudentFile(student.id, 'profile').available">No image</span>
+                    <span class="table-file-status" [class.table-file-uploaded]="getStudentFile(student.id, 'profile').available">{{ getStudentFile(student.id, 'profile').available ? 'Uploaded' : 'Not uploaded' }}</span>
+                    <div class="row-file-actions"><label class="file-pick-button">{{ getStudentFile(student.id, 'profile').available ? 'Replace' : 'Upload' }}<input type="file" [accept]="fileAccept('profile')" [disabled]="student.pending || getStudentFile(student.id, 'profile').uploading" (change)="uploadStudentFile(student.id, 'profile', $event)"></label><button class="file-delete-button" type="button" *ngIf="getStudentFile(student.id, 'profile').available" [disabled]="getStudentFile(student.id, 'profile').uploading" (click)="deleteStudentFile(student.id, 'profile')">Delete</button></div>
+                    <div class="row-file-progress" *ngIf="getStudentFile(student.id, 'profile').uploading" aria-live="polite"><span>Uploading {{ getStudentFile(student.id, 'profile').progress }}%</span><progress [value]="getStudentFile(student.id, 'profile').progress" max="100"></progress></div><span class="file-error" *ngIf="getStudentFile(student.id, 'profile').error" role="alert">{{ getStudentFile(student.id, 'profile').error }}</span>
+                  </div></td>
+                  <td><div class="directory-file-summary"><span class="table-file-icon document-icon" aria-hidden="true">▤</span><span class="table-file-status" [class.table-file-uploaded]="getStudentFile(student.id, 'marks-card').available">{{ getStudentFile(student.id, 'marks-card').available ? 'Uploaded' : 'Not uploaded' }}</span><div class="row-file-actions"><button class="table-file-view" type="button" *ngIf="getStudentFile(student.id, 'marks-card').available" (click)="openStudentFile(student.id, 'marks-card')">View</button><label class="file-pick-button">{{ getStudentFile(student.id, 'marks-card').available ? 'Replace' : 'Upload' }}<input type="file" [accept]="fileAccept('marks-card')" [disabled]="student.pending || getStudentFile(student.id, 'marks-card').uploading" (change)="uploadStudentFile(student.id, 'marks-card', $event)"></label><button class="file-delete-button" type="button" *ngIf="getStudentFile(student.id, 'marks-card').available" [disabled]="getStudentFile(student.id, 'marks-card').uploading" (click)="deleteStudentFile(student.id, 'marks-card')">Delete</button></div><div class="row-file-progress" *ngIf="getStudentFile(student.id, 'marks-card').uploading" aria-live="polite"><span>Uploading {{ getStudentFile(student.id, 'marks-card').progress }}%</span><progress [value]="getStudentFile(student.id, 'marks-card').progress" max="100"></progress></div><span class="file-error" *ngIf="getStudentFile(student.id, 'marks-card').error" role="alert">{{ getStudentFile(student.id, 'marks-card').error }}</span></div></td>
+                  <td><div class="directory-file-summary"><span class="table-file-icon video-icon" aria-hidden="true">▶</span><span class="table-file-status" [class.table-file-uploaded]="getStudentFile(student.id, 'video').available">{{ getStudentFile(student.id, 'video').available ? 'Uploaded' : 'Not uploaded' }}</span><div class="row-file-actions"><button class="table-file-view" type="button" *ngIf="getStudentFile(student.id, 'video').available" (click)="openStudentFile(student.id, 'video')">Play</button><label class="file-pick-button">{{ getStudentFile(student.id, 'video').available ? 'Replace' : 'Upload' }}<input type="file" [accept]="fileAccept('video')" [disabled]="student.pending || getStudentFile(student.id, 'video').uploading" (change)="uploadStudentFile(student.id, 'video', $event)"></label><button class="file-delete-button" type="button" *ngIf="getStudentFile(student.id, 'video').available" [disabled]="getStudentFile(student.id, 'video').uploading" (click)="deleteStudentFile(student.id, 'video')">Delete</button></div><div class="row-file-progress" *ngIf="getStudentFile(student.id, 'video').uploading" aria-live="polite"><span>Uploading {{ getStudentFile(student.id, 'video').progress }}%</span><progress [value]="getStudentFile(student.id, 'video').progress" max="100"></progress></div><span class="file-error" *ngIf="getStudentFile(student.id, 'video').error" role="alert">{{ getStudentFile(student.id, 'video').error }}</span></div></td>
+                  <td><span class="class-pill">{{ student.class_name }}</span></td>
+                  <td><span class="mark-value">{{ student.subject1_mark }}</span><span class="mark-total"> / 100</span></td>
+                  <td><span class="mark-value">{{ student.subject2_mark }}</span><span class="mark-total"> / 100</span></td>
+                  <td><span class="result-pill" [class.result-pass]="student.result.toLowerCase().includes('pass')" [class.result-other]="!student.result.toLowerCase().includes('pass')"><span></span>{{ student.result }}</span></td>
+                  <td><div class="row-actions"><button class="row-action" type="button" [disabled]="student.pending" (click)="viewStudent(student)" title="View student" aria-label="View {{ student.student_name }}">↗</button><button class="row-action" type="button" [disabled]="student.pending" (click)="editStudent(student)" title="Edit student" aria-label="Edit {{ student.student_name }}">✎</button><button class="row-action delete-action" type="button" [disabled]="student.pending" (click)="deleteStudent(student.id)" title="Delete student" aria-label="Delete {{ student.student_name }}">⌫</button></div></td>
+                </tr>
+                
+              </ng-container>
+              <tr *ngIf="filteredStudents.length === 0"><td colspan="9"><div class="empty-state"><span>⌕</span><strong>{{ students.length ? 'No matching students' : 'Your roster is ready' }}</strong><p>{{ students.length ? 'Try a different name or class.' : 'Add your first student to get started.' }}</p></div></td></tr>
+            </tbody>
+          </table></div>
+          <div class="mobile-student-list" aria-label="Student records">
+            <article class="mobile-student-card" *ngFor="let student of filteredStudents; let i = index">
+              <div class="mobile-student-heading"><span class="student-avatar" [ngClass]="'tone-' + (i % 5)">{{ student.student_name.charAt(0).toUpperCase() }}</span><div class="student-info"><strong>{{ student.student_name }}</strong><span>Student ID · {{ student.id }}</span></div><span class="result-pill" [class.result-pass]="student.result.toLowerCase().includes('pass')" [class.result-other]="!student.result.toLowerCase().includes('pass')"><span></span>{{ student.result }}</span></div>
+              <div class="mobile-file-status-grid"><div class="mobile-file-item" *ngFor="let fileType of fileTypes"><strong>{{ fileLabel(fileType) }}</strong><span class="mobile-file-state" [class.table-file-uploaded]="getStudentFile(student.id, fileType).available">{{ getStudentFile(student.id, fileType).available ? 'Uploaded' : 'Not uploaded' }}</span><button class="mobile-file-view" type="button" *ngIf="getStudentFile(student.id, fileType).available" (click)="openStudentFile(student.id, fileType)">{{ fileType === 'video' ? 'Play' : 'View' }}</button><div class="mobile-file-actions"><label class="file-pick-button">{{ getStudentFile(student.id, fileType).available ? 'Replace' : 'Upload' }}<input type="file" [accept]="fileAccept(fileType)" [disabled]="student.pending || getStudentFile(student.id, fileType).uploading" (change)="uploadStudentFile(student.id, fileType, $event)"></label><button class="file-delete-button" type="button" *ngIf="getStudentFile(student.id, fileType).available" [disabled]="getStudentFile(student.id, fileType).uploading" (click)="deleteStudentFile(student.id, fileType)">Delete</button></div><div class="row-file-progress" *ngIf="getStudentFile(student.id, fileType).uploading" aria-live="polite"><span>Uploading {{ getStudentFile(student.id, fileType).progress }}%</span><progress [value]="getStudentFile(student.id, fileType).progress" max="100"></progress></div><span class="file-error" *ngIf="getStudentFile(student.id, fileType).error" role="alert">{{ getStudentFile(student.id, fileType).error }}</span></div></div>
+              <div class="mobile-student-details"><span>Class<strong>{{ student.class_name }}</strong></span><span>Subject 1<strong>{{ student.subject1_mark }}<small> / 100</small></strong></span><span>Subject 2<strong>{{ student.subject2_mark }}<small> / 100</small></strong></span></div>
+              <div class="mobile-student-actions"><button class="mobile-action" type="button" [disabled]="student.pending" (click)="viewStudent(student)">View</button><button class="mobile-action" type="button" [disabled]="student.pending" (click)="editStudent(student)">Edit</button><button class="mobile-action mobile-delete-action" type="button" [disabled]="student.pending" (click)="deleteStudent(student.id)">Delete</button></div>
+            </article>
+            <div class="empty-state mobile-empty-state" *ngIf="filteredStudents.length === 0"><span>⌕</span><strong>{{ students.length ? 'No matching students' : 'Your roster is ready' }}</strong><p>{{ students.length ? 'Try a different name or class.' : 'Add your first student to get started.' }}</p></div>
+          </div>
+          <div class="table-footer"><span>Showing <strong>{{ filteredStudents.length }}</strong> of <strong>{{ students.length }}</strong> students</span><span class="footer-note"><span class="live-dot"></span> {{ hasPendingChanges ? 'Syncing changes...' : 'Up to date' }}</span></div>
+        </article>
+        <aside class="panel form-panel" id="classes">
+          <div class="form-heading"><div class="form-icon">{{ editingId === null ? '+' : '✎' }}</div><div><div class="section-kicker">{{ editingId === null ? 'NEW RECORD' : 'UPDATE RECORD' }}</div><h2>{{ editingId === null ? 'Add a student' : 'Edit student' }}</h2></div></div>
+          <p class="panel-description form-intro">{{ editingId === null ? 'Enter the student details and select all three required files.' : 'Update the details below and save your changes. File actions stay on the matching student row.' }}</p>
+          <form (ngSubmit)="saveStudent()" novalidate>
+            <label class="field-label" for="student-name">Student name</label><div class="input-wrap"><span class="input-icon">♙</span><input id="student-name" name="student_name" [(ngModel)]="form.student_name" placeholder="e.g. Olivia Martin" required></div>
+            <span class="form-file-error" *ngIf="newStudentFieldErrors['student_name']" role="alert">{{ newStudentFieldErrors['student_name'] }}</span>
+            <label class="field-label" for="class-name">Class</label><div class="input-wrap"><span class="input-icon">▦</span><input id="class-name" name="class_name" [(ngModel)]="form.class_name" placeholder="e.g. Grade 10A" required></div>
+            <span class="form-file-error" *ngIf="newStudentFieldErrors['class_name']" role="alert">{{ newStudentFieldErrors['class_name'] }}</span>
+            <div class="marks-label"><label class="field-label" for="subject-one">Subject 1 mark</label><span>OUT OF 100</span></div><div class="input-wrap"><span class="input-icon">◈</span><input id="subject-one" name="subject1_mark" type="number" step="1" min="0" max="100" [(ngModel)]="form.subject1_mark" placeholder="0 – 100" required><span class="input-suffix">pts</span></div>
+            <span class="form-file-error" *ngIf="newStudentFieldErrors['subject1_mark']" role="alert">{{ newStudentFieldErrors['subject1_mark'] }}</span>
+            <div class="marks-label"><label class="field-label" for="subject-two">Subject 2 mark</label><span>OUT OF 100</span></div><div class="input-wrap"><span class="input-icon">◈</span><input id="subject-two" name="subject2_mark" type="number" step="1" min="0" max="100" [(ngModel)]="form.subject2_mark" placeholder="0 – 100" required><span class="input-suffix">pts</span></div>
+            <span class="form-file-error" *ngIf="newStudentFieldErrors['subject2_mark']" role="alert">{{ newStudentFieldErrors['subject2_mark'] }}</span>
+            <section class="new-student-files" *ngIf="editingId === null" aria-label="Required student files">
+              <div class="new-file-heading"><strong>Student files <span class="required-marker">REQUIRED</span></strong><span>All files are saved with the student record.</span></div>
+              <div class="form-file-grid">
+                <div class="form-file-field" *ngFor="let fileType of fileTypes">
+                  <span class="field-label">{{ fileLabel(fileType) }}{{ fileType === 'video' ? ' (MP4)' : ' (JPG or PNG)' }} <span class="required-marker">*</span></span>
+                  <label class="file-pick-button">{{ newStudentFiles[fileType]?.name ? 'Change file' : 'Choose file' }}<input type="file" [accept]="fileType === 'video' ? '.mp4,video/mp4' : '.jpg,.jpeg,.png,image/jpeg,image/png'" [disabled]="pendingRequests > 0" (change)="selectNewStudentFile(fileType, $event)"></label>
+                  <span class="form-file-selection">{{ newStudentFiles[fileType]?.name || 'No file selected' }}</span>
+                  <img class="new-file-preview" *ngIf="fileType !== 'video' && newStudentFilePreviewUrls[fileType]" [src]="newStudentFilePreviewUrls[fileType]" [alt]="fileLabel(fileType) + ' preview'">
+                  <video class="new-file-preview new-video-preview" *ngIf="fileType === 'video' && newStudentFilePreviewUrls.video" [src]="newStudentFilePreviewUrls.video" controls preload="metadata">Your browser does not support video playback.</video>
+                  <span class="form-file-error" *ngIf="newStudentFileErrors[fileType]" role="alert">{{ newStudentFileErrors[fileType] }}</span>
+                </div>
+              </div>
+            </section>
+            <div class="create-progress" *ngIf="creatingStudent" aria-live="polite"><span>Uploading student and files {{ createProgress }}%</span><progress [value]="createProgress" max="100"></progress></div>
+            <div class="form-actions"><button class="primary-button" type="submit" [disabled]="pendingRequests > 0 || hasFileUploads"><span>{{ editingId === null ? '+' : '✓' }}</span>{{ creatingStudent ? 'Uploading ' + createProgress + '%' : (pendingRequests > 0 ? 'Saving...' : (editingId === null ? 'Add student' : 'Save changes')) }}<span class="button-arrow">→</span></button><button class="cancel-button" *ngIf="editingId !== null" type="button" (click)="cancelEdit()" [disabled]="pendingRequests > 0 || hasFileUploads">Cancel</button></div>
+          </form>
+          <div class="form-note"><span>✦</span> Student results are calculated automatically.</div>
+        </aside>
+      </section>
+      <div class="toast success-toast" *ngIf="message"><span class="toast-check">✓</span><span>{{ message }}</span><button type="button" aria-label="Dismiss message" (click)="message = ''">×</button></div>
+      <div class="toast error-toast" *ngIf="error"><span class="toast-error">!</span><span>{{ error }}</span><button type="button" aria-label="Dismiss error" (click)="error = ''">×</button></div>
+      <div class="file-preview-backdrop" *ngIf="filePreview" (click)="closeFilePreview()" role="presentation">
+        <section class="file-preview-dialog" role="dialog" aria-modal="true" [attr.aria-label]="fileLabel(filePreview.type) + ' for ' + filePreview.studentName" (click)="$event.stopPropagation()">
+          <header><div><span class="section-kicker">STUDENT ID · {{ filePreview.studentId }}</span><h2>{{ fileLabel(filePreview.type) }}</h2><p>{{ filePreview.studentName }}</p></div><button type="button" aria-label="Close preview" (click)="closeFilePreview()">×</button></header>
+          <video *ngIf="filePreview.type === 'video'" controls autoplay [src]="filePreview.url">Your browser does not support video playback.</video>
+          <img *ngIf="filePreview.type === 'profile' || getStudentFile(filePreview.studentId, filePreview.type).content_type?.startsWith('image/')" [src]="filePreview.url" [alt]="fileLabel(filePreview.type) + ' for ' + filePreview.studentName">
+          <button class="file-secondary-button" type="button" (click)="downloadStudentFile(filePreview.studentId, filePreview.type)">Download file</button>
+        </section>
+      </div>
+      <footer class="page-footer"><span>© 2025 Northstar Education</span><span>Made for brighter futures <span class="footer-star">✦</span></span></footer>
+    </div>
+  </main>
+</div>

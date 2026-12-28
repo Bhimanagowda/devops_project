@@ -81,3 +81,77 @@ Project development and DevOps phases
     - Configure alerts
     - Understand application logs
     Deliverable: Monitor the complete application.
+
+## Student files and local setup
+
+### Environment configuration
+
+Create a root `.env` file (it is ignored by Git) and set:
+
+```dotenv
+POSTGRES_PASSWORD=replace-with-a-strong-database-password
+SECRET_KEY=replace-with-a-long-random-session-secret
+SESSION_COOKIE_SECURE=false
+```
+
+Uploads use the backend's local `uploads` directory. No AWS account, SDK, credentials, or IAM role is needed for local development.
+
+### Local setup
+
+From the repository root, start PostgreSQL, build the backend, and apply the additive migration:
+
+```powershell
+docker compose up -d db
+docker compose build backend
+docker compose run --rm backend flask --app app db upgrade
+```
+
+The Compose frontend is available at `http://localhost:8080`. When using the PowerShell launchers, Angular is available at `http://localhost:4200`. The backend stores files under `backend/uploads/students/{student_id}/`; Compose bind-mounts this directory so uploads survive backend container replacement.
+
+For direct local startup, run the existing PowerShell launchers from the repository root:
+
+```powershell
+.\scripts\start-backend.ps1
+.\scripts\start-frontend.ps1
+```
+
+```powershell
+docker compose up -d --build
+```
+
+Run backend tests from the repository root with a temporary SQLite database:
+
+```powershell
+$env:DATABASE_URL = 'sqlite:///:memory:'
+python -m unittest discover -s backend/tests -v
+```
+
+Run Angular tests and a production build:
+
+```powershell
+Set-Location frontend
+npm ci
+npx ng test --watch=false
+npm run build
+```
+
+### AWS deployment reference
+
+The local upload implementation does not call AWS. These existing deployment notes are retained for later production work; they are not required for local startup.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::REPLACE_WITH_BUCKET_NAME/students/*"
+    }
+  ]
+}
+```
+
+The GitHub OIDC/SSM deployment configuration is unchanged.
+
+The GitHub SSM deployment applies migrations after bringing up the existing database service and before restarting application services. The additive migration ensures the three file key columns exist on existing student rows and copies any current keys from `student_files`; that table remains in place for file metadata and compatibility. Existing student rows and PostgreSQL volumes are preserved.

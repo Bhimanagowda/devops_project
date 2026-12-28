@@ -4,5 +4,7 @@
 **/.angular/
 **/__pycache__/
 **/.env
+backend/uploads/*
+!backend/uploads/.gitkeep
 
 **/.ven/
