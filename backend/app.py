@@ -1,8 +1,6 @@
 import logging
 import os
 import secrets
-import shutil
-import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -10,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 import click
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request, send_file, session, url_for
+from flask import Flask, jsonify, redirect, request, send_file, session, url_for
 from flask_cors import CORS
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
@@ -18,6 +16,8 @@ from sqlalchemy import Computed
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
+
+from storage import S3Storage, StorageError
 
 load_dotenv()
 
@@ -47,6 +47,10 @@ app.config["MAX_CONTENT_LENGTH"] = (
 app.config["UPLOAD_ROOT"] = Path(
     os.environ.get("UPLOAD_DIR", str(Path(app.root_path) / "uploads"))
 ).expanduser().resolve()
+app.config["AWS_S3_BUCKET"] = os.environ.get("AWS_S3_BUCKET", "").strip()
+app.config["AWS_REGION"] = os.environ.get("AWS_REGION", "").strip()
+app.config["S3_PRESIGNED_URL_TTL"] = 300
+app.config["S3_PREFER_REMOTE"] = os.environ.get("S3_PREFER_REMOTE", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 allowed_origins = [
     origin.strip()
@@ -117,7 +121,7 @@ class Student(db.Model):
     class_name = db.Column(db.String(50), nullable=False)
     subject1_mark = db.Column(db.Integer, nullable=False)
     subject2_mark = db.Column(db.Integer, nullable=False)
-    # Keep local storage keys on the student row. StudentFile stores display metadata.
+    # Object keys remain on the student row for API compatibility. StudentFile stores metadata.
     profile_image_key = db.Column(db.String(512))
     marks_card_key = db.Column(db.String(512))
     video_key = db.Column(db.String(512))
@@ -378,37 +382,34 @@ def create_student():
             db.session.flush()
             student_files = StudentFile(student_id=student.id)
             db.session.add(student_files)
+            storage = get_s3_storage()
             for file_type, upload in uploads.items():
                 spec = FILE_TYPES[file_type]
                 details = details_by_type[file_type]
-                relative_key, _destination = save_upload_locally(
-                    upload, student.id, file_type, details["extension"]
-                )
-                saved_keys.append((file_type, relative_key))
-                setattr(student, spec["student_key_field"], relative_key)
-                setattr(student_files, spec["key_field"], relative_key)
+                object_key = make_object_key(student.id, file_type, details["extension"])
+                saved_keys.append((file_type, object_key))
+                storage.upload(upload.stream, object_key, details["content_type"], details["size_bytes"])
+                setattr(student, spec["student_key_field"], object_key)
+                setattr(student_files, spec["key_field"], object_key)
                 setattr(student_files, spec["filename_field"], details["filename"])
                 setattr(student_files, spec["content_type_field"], details["content_type"])
                 setattr(student_files, spec["size_field"], details["size_bytes"])
             db.session.commit()
         except SQLAlchemyError:
             db.session.rollback()
-            for file_type, relative_key in saved_keys:
-                remove_local_file(student.id, file_type, relative_key)
+            cleanup_s3_objects(student.id, saved_keys)
             logger.exception("Student creation transaction failed")
             return jsonify({"success": False, "message": "Unable to save the student and uploaded files"}), 500
-        except OSError as storage_error:
+        except StorageError as storage_error:
             db.session.rollback()
-            for file_type, relative_key in saved_keys:
-                remove_local_file(student.id, file_type, relative_key)
-            logger.error("Local student upload storage failed (%s)", type(storage_error).__name__)
-            return jsonify({"success": False, "message": "Local upload storage is unavailable or not writable"}), 503
+            cleanup_s3_objects(student.id, saved_keys)
+            logger.error("Student S3 upload failed (%s)", type(storage_error).__name__)
+            return jsonify({"success": False, "message": "Student file storage is temporarily unavailable"}), 503
         except ValueError:
             db.session.rollback()
-            for file_type, relative_key in saved_keys:
-                remove_local_file(student.id, file_type, relative_key)
-            logger.exception("Local student upload path validation failed")
-            return jsonify({"success": False, "message": "Unable to create a safe local file path"}), 500
+            cleanup_s3_objects(student.id, saved_keys)
+            logger.exception("Student S3 object key validation failed")
+            return jsonify({"success": False, "message": "Unable to create a safe student file key"}), 500
 
         return jsonify({
             "success": True,
@@ -588,42 +589,56 @@ def local_file_path(student_id, file_type, relative_key):
     return candidate if candidate.is_relative_to(root) else None
 
 
-def save_upload_locally(upload, student_id, file_type, extension):
+def make_object_key(student_id, file_type, extension):
     spec = FILE_TYPES[file_type]
-    relative_key = f"students/{student_id}/{spec['prefix']}/{uuid.uuid4().hex}.{extension}"
-    destination = local_file_path(student_id, file_type, relative_key)
-    if destination is None:
-        raise ValueError("Generated an invalid local file path")
-
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb", prefix=".upload-", suffix=".tmp", dir=destination.parent, delete=False
-        ) as temporary_file:
-            temporary_path = Path(temporary_file.name)
-            upload.stream.seek(0)
-            shutil.copyfileobj(upload.stream, temporary_file, length=1024 * 1024)
-            temporary_file.flush()
-            os.fsync(temporary_file.fileno())
-        os.replace(temporary_path, destination)
-    except OSError:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
-        raise
-    return relative_key, destination
+    object_key = f"students/{student_id}/{spec['prefix']}/{uuid.uuid4().hex}.{extension}"
+    if local_file_path(student_id, file_type, object_key) is None:
+        raise ValueError("Generated an invalid student file object key")
+    return object_key
 
 
-def remove_local_file(student_id, file_type, relative_key):
-    path = local_file_path(student_id, file_type, relative_key)
-    if path is None:
+def valid_object_key(student_id, file_type, object_key):
+    # The same strict key shape is used for S3 and legacy local uploads.
+    return local_file_path(student_id, file_type, object_key) is not None
+
+
+def get_s3_storage():
+    return S3Storage(
+        app.config.get("AWS_S3_BUCKET"),
+        app.config.get("AWS_REGION"),
+        client=app.config.get("S3_CLIENT"),
+    )
+
+
+def delete_s3_object(student_id, file_type, object_key):
+    if not object_key:
         return True
-    try:
-        path.unlink(missing_ok=True)
-        return True
-    except OSError:
-        logger.exception("Local student file cleanup failed")
+    if not valid_object_key(student_id, file_type, object_key):
+        logger.error("Refusing to delete invalid S3 key for student %s (%s)", student_id, file_type)
         return False
+    try:
+        get_s3_storage().delete(object_key)
+        return True
+    except StorageError as error:
+        logger.error(
+            "S3 student file cleanup failed for student %s key %s (%s)",
+            student_id,
+            object_key,
+            type(error).__name__,
+        )
+        return False
+
+
+def cleanup_s3_objects(student_id, file_keys):
+    for file_type, object_key in file_keys:
+        delete_s3_object(student_id, file_type, object_key)
+
+
+def legacy_local_file_path(student_id, file_type, object_key):
+    if app.config.get("S3_PREFER_REMOTE"):
+        return None
+    path = local_file_path(student_id, file_type, object_key)
+    return path if path is not None and path.is_file() else None
 
 
 def file_metadata(student_file, file_type, student=None):
@@ -656,29 +671,32 @@ def upload_student_file(student_id, file_type):
         return jsonify({"success": False, "message": error}), 400
 
     spec = FILE_TYPES[file_type]
-    extension = details["extension"]
+    object_key = make_object_key(student_id, file_type, details["extension"])
+    saved_key = (file_type, object_key)
     try:
-        relative_key, destination = save_upload_locally(upload, student_id, file_type, extension)
-    except OSError as error:
-        logger.error("Local upload storage failed (%s): %s", type(error).__name__, error)
-        return jsonify({"success": False, "message": "Local upload storage is unavailable or not writable"}), 503
+        storage = get_s3_storage()
+        storage.upload(upload.stream, object_key, details["content_type"], details["size_bytes"])
+    except StorageError as error:
+        delete_s3_object(student_id, file_type, object_key)
+        logger.error("Student S3 upload failed (%s)", type(error).__name__)
+        return jsonify({"success": False, "message": "Student file storage is temporarily unavailable"}), 503
     except ValueError:
-        logger.exception("Local upload path validation failed")
-        return jsonify({"success": False, "message": "Unable to create a safe local file path"}), 500
+        logger.exception("S3 object key validation failed")
+        return jsonify({"success": False, "message": "Unable to create a safe student file key"}), 500
 
     try:
         student_file = db.session.get(StudentFile, student_id)
     except SQLAlchemyError:
         db.session.rollback()
-        remove_local_file(student_id, file_type, relative_key)
-        logger.exception("Could not load student file metadata after local upload")
+        cleanup_s3_objects(student_id, [saved_key])
+        logger.exception("Could not load student file metadata after S3 upload")
         return jsonify({"success": False, "message": "Student file metadata is temporarily unavailable"}), 503
     if student_file is None:
         student_file = StudentFile(student_id=student_id)
         db.session.add(student_file)
     old_key = getattr(student, spec["student_key_field"])
-    setattr(student, spec["student_key_field"], relative_key)
-    setattr(student_file, spec["key_field"], relative_key)
+    setattr(student, spec["student_key_field"], object_key)
+    setattr(student_file, spec["key_field"], object_key)
     setattr(student_file, spec["filename_field"], details["filename"])
     setattr(student_file, spec["content_type_field"], details["content_type"])
     setattr(student_file, spec["size_field"], details["size_bytes"])
@@ -686,17 +704,15 @@ def upload_student_file(student_id, file_type):
         db.session.commit()
     except SQLAlchemyError:
         db.session.rollback()
-        remove_local_file(student_id, file_type, relative_key)
+        cleanup_s3_objects(student_id, [saved_key])
         logger.exception("Student file metadata transaction failed")
         return jsonify({"success": False, "message": "Unable to save student file metadata"}), 500
 
-    cleanup_pending = False
-    if old_key:
-        cleanup_pending = not remove_local_file(student_id, file_type, old_key)
+    cleanup_pending = bool(old_key) and not delete_s3_object(student_id, file_type, old_key)
 
     return jsonify({
         "success": True,
-        "message": "File uploaded successfully" if not cleanup_pending else "File replaced; previous local file cleanup failed",
+        "message": "File uploaded successfully" if not cleanup_pending else "File replaced; previous S3 object cleanup failed",
         "data": {"file_type": file_type, **file_metadata(student_file, file_type, student)},
     }), 200 if old_key else 201
 
@@ -718,13 +734,13 @@ def delete_student(student_id):
         db.session.rollback()
         return jsonify({"success": False, "message": "Unable to delete student"}), 500
 
-    cleanup_pending = any(
-        not remove_local_file(student_id, file_type, key)
-        for file_type, key in file_keys
-    )
+    cleanup_pending = False
+    for file_type, key in file_keys:
+        if not delete_s3_object(student_id, file_type, key):
+            cleanup_pending = True
     message = "Student deleted successfully"
     if cleanup_pending:
-        message += "; one or more local files could not be removed"
+        message += "; one or more S3 objects could not be removed and were logged for cleanup"
     return jsonify({"success": True, "message": message}), 200
 
 
@@ -778,19 +794,43 @@ def get_student_file_url(student_id, file_type):
     student = db.session.get(Student, student_id)
     if student is None:
         return jsonify({"success": False, "message": "Student not found"}), 404
-    if not getattr(student, spec["student_key_field"]):
+    object_key = getattr(student, spec["student_key_field"])
+    if not object_key:
         return jsonify({"success": False, "message": "File not found"}), 404
     download = request.args.get("download", "false").lower() == "true"
-    url = url_for(
-        "serve_student_file",
-        student_id=student_id,
-        file_type=file_type,
-        download="true" if download else None,
-    )
+    if not valid_object_key(student_id, file_type, object_key):
+        return jsonify({"success": False, "message": "Stored file key is invalid"}), 404
+
+    local_path = legacy_local_file_path(student_id, file_type, object_key)
+    if local_path is not None:
+        url = url_for(
+            "serve_student_file",
+            student_id=student_id,
+            file_type=file_type,
+            download="true" if download else None,
+        )
+        expires_in = 0
+    else:
+        student_file = db.session.get(StudentFile, student_id)
+        filename = getattr(student_file, spec["filename_field"], None) if student_file else None
+        content_type = getattr(student_file, spec["content_type_field"], None) if student_file else None
+        try:
+            storage = get_s3_storage()
+            expires_in = app.config["S3_PRESIGNED_URL_TTL"]
+            url = storage.presigned_get_url(
+                object_key,
+                content_type,
+                filename,
+                download=download,
+                expires_in=expires_in,
+            )
+        except StorageError as error:
+            logger.error("Could not create S3 file URL (%s)", type(error).__name__)
+            return jsonify({"success": False, "message": "Student file storage is temporarily unavailable"}), 503
     return jsonify({
         "success": True,
         "message": "Student file link created",
-        "data": {"url": url, "expires_in": 0},
+        "data": {"url": url, "expires_in": expires_in},
     }), 200
 
 
@@ -803,29 +843,43 @@ def serve_student_file(student_id, file_type):
     student = db.session.get(Student, student_id)
     if student is None:
         return jsonify({"success": False, "message": "Student not found"}), 404
-    relative_key = getattr(student, spec["student_key_field"])
-    path = local_file_path(student_id, file_type, relative_key)
-    if path is None or not path.is_file():
-        return jsonify({"success": False, "message": "Uploaded file is not available on local storage"}), 404
+    object_key = getattr(student, spec["student_key_field"])
+    if not object_key or not valid_object_key(student_id, file_type, object_key):
+        return jsonify({"success": False, "message": "Uploaded file is not available"}), 404
 
     student_file = db.session.get(StudentFile, student_id)
     content_type = getattr(student_file, spec["content_type_field"], None) if student_file else None
     filename = getattr(student_file, spec["filename_field"], None) if student_file else None
     download = request.args.get("download", "false").lower() == "true"
+    local_path = legacy_local_file_path(student_id, file_type, object_key)
+    if local_path is not None:
+        try:
+            response = send_file(
+                local_path,
+                mimetype=content_type,
+                as_attachment=download,
+                download_name=filename or local_path.name,
+                conditional=True,
+                max_age=0,
+            )
+        except OSError:
+            logger.exception("Could not read a legacy local student file")
+            return jsonify({"success": False, "message": "Could not read the uploaded file"}), 503
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
     try:
-        response = send_file(
-            path,
-            mimetype=content_type,
-            as_attachment=download,
-            download_name=filename or path.name,
-            conditional=True,
-            max_age=0,
+        url = get_s3_storage().presigned_get_url(
+            object_key,
+            content_type,
+            filename,
+            download=download,
+            expires_in=app.config["S3_PRESIGNED_URL_TTL"],
         )
-    except OSError:
-        logger.exception("Could not read a local student file")
-        return jsonify({"success": False, "message": "Could not read the uploaded file from local storage"}), 503
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+    except StorageError as error:
+        logger.error("Could not create S3 file redirect (%s)", type(error).__name__)
+        return jsonify({"success": False, "message": "Student file storage is temporarily unavailable"}), 503
+    return redirect(url, code=302)
 
 
 @app.delete("/api/students/<int:student_id>/files/<file_type>")
@@ -853,8 +907,8 @@ def delete_student_file(student_id, file_type):
         db.session.rollback()
         return jsonify({"success": False, "message": "Unable to delete file metadata"}), 500
 
-    cleanup_succeeded = remove_local_file(student_id, file_type, old_key)
-    message = "File deleted successfully" if cleanup_succeeded else "File metadata removed; local file cleanup failed"
+    cleanup_succeeded = delete_s3_object(student_id, file_type, old_key)
+    message = "File deleted successfully" if cleanup_succeeded else "File metadata removed; S3 cleanup failure was logged"
     return jsonify({"success": True, "message": message, "data": None}), 200
 if __name__ == "__main__":
     app.run()

@@ -448,6 +448,37 @@ export class StudentDashboard implements OnDestroy {
     this.refreshStudentFileUrl(studentId, 'profile');
   }
 
+  refreshFilePreviewUrl(): void {
+    const preview = this.filePreview;
+    if (!preview) return;
+    const current = this.getStudentFile(preview.studentId, preview.type);
+    if ((current.urlExpiresAt ?? 0) > Date.now() + 5000) return;
+    this.http.get<ApiResponse<FileUrlResponse>>(`${this.apiUrl}/${preview.studentId}/files/${preview.type}/url`).subscribe({
+      next: response => {
+        if (
+          this.filePreview?.studentId !== preview.studentId ||
+          this.filePreview.type !== preview.type ||
+          this.filePreview.url !== preview.url
+        ) return;
+        this.filePreview = { ...preview, url: response.data.url };
+        const current = this.getStudentFile(preview.studentId, preview.type);
+        this.setStudentFile(preview.studentId, preview.type, {
+          ...current,
+          url: response.data.url,
+          urlExpiresAt: fileUrlExpiry(response.data.expires_in),
+          error: ''
+        });
+      },
+      error: err => {
+        const current = this.getStudentFile(preview.studentId, preview.type);
+        this.setStudentFile(preview.studentId, preview.type, {
+          ...current,
+          error: this.apiErrorMessage(err, 'Could not refresh the secure file link')
+        });
+      }
+    });
+  }
+
   openStudentFile(studentId: number, type: StudentFileType): void {
     const student = this.students.find(candidate => candidate.id === studentId);
     if (!student) return;

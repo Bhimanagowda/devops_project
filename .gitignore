@@ -4,6 +4,7 @@
 **/.angular/
 **/__pycache__/
 **/.env
+**/.aws/
 backend/uploads/*
 !backend/uploads/.gitkeep
 

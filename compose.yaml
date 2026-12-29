@@ -28,8 +28,13 @@ services:
       MAX_IMAGE_UPLOAD_BYTES: ${MAX_IMAGE_UPLOAD_BYTES:-8388608}
       MAX_VIDEO_UPLOAD_BYTES: ${MAX_VIDEO_UPLOAD_BYTES:-104857600}
       UPLOAD_DIR: /app/uploads
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-northstar-student-files-2026}
+      AWS_REGION: ${AWS_REGION:-ap-south-2}
+      AWS_PROFILE: ${AWS_PROFILE:-default}
+      S3_PREFER_REMOTE: ${S3_PREFER_REMOTE:-false}
     volumes:
       - ./backend/uploads:/app/uploads
+      - ${AWS_CONFIG_DIR:-./.aws}:/root/.aws:ro
     depends_on:
       db:
         condition: service_healthy

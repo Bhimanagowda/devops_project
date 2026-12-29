@@ -86,19 +86,25 @@ Project development and DevOps phases
 
 ### Environment configuration
 
-Create a root `.env` file (it is ignored by Git) and set:
+Set these values in the root `.env` used by Docker Compose. Keep AWS access keys out of `.env`:
 
 ```dotenv
 POSTGRES_PASSWORD=replace-with-a-strong-database-password
 SECRET_KEY=replace-with-a-long-random-session-secret
 SESSION_COOKIE_SECURE=false
+AWS_S3_BUCKET=northstar-student-files-2026
+AWS_REGION=ap-south-2
+# Set true only after legacy local uploads are copied to S3 and verified.
+S3_PREFER_REMOTE=false
 ```
 
-Uploads use the backend's local `uploads` directory. No AWS account, SDK, credentials, or IAM role is needed for local development.
+The backend uses boto3's default credential provider chain. On EC2 it uses the instance role. For local Docker Compose development, the project `.aws` directory is mounted read-only at `/root/.aws`; point `AWS_CONFIG_DIR` at your existing AWS config directory and set `AWS_PROFILE` before starting Compose when using a named profile. Direct PowerShell backend startup reads the profile from the normal AWS config location. No credentials are stored by this project.
+
+The existing `backend/uploads` bind mount remains in place so legacy uploads are retained during the S3 transition. New uploads go directly to the private S3 bucket.
 
 ### Local setup
 
-From the repository root, start PostgreSQL, build the backend, and apply the additive migration:
+For a new local database, start PostgreSQL, build the backend, and apply the existing migrations:
 
 ```powershell
 docker compose up -d db
@@ -106,7 +112,7 @@ docker compose build backend
 docker compose run --rm backend flask --app app db upgrade
 ```
 
-The Compose frontend is available at `http://localhost:8080`. When using the PowerShell launchers, Angular is available at `http://localhost:4200`. The backend stores files under `backend/uploads/students/{student_id}/`; Compose bind-mounts this directory so uploads survive backend container replacement.
+The Compose frontend is available at `http://localhost:8080`. When using the PowerShell launchers, Angular is available at `http://localhost:4200`. Local uploads require an AWS profile with access to the configured bucket; use a non-production bucket for development when possible.
 
 For direct local startup, run the existing PowerShell launchers from the repository root:
 
@@ -135,23 +141,25 @@ npx ng test --watch=false
 npm run build
 ```
 
-### AWS deployment reference
+### EC2 deployment
 
-The local upload implementation does not call AWS. These existing deployment notes are retained for later production work; they are not required for local startup.
+The backend uses the EC2 instance role and reads `AWS_S3_BUCKET` and `AWS_REGION` from Compose. This integration needs no database migration. For a manual deployment from the existing EC2 checkout:
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::REPLACE_WITH_BUCKET_NAME/students/*"
-    }
-  ]
-}
+1. Confirm the root `.env` has the bucket and region values and does not contain AWS keys. Do not replace the file.
+2. Confirm the instance role is active with `aws sts get-caller-identity` and can access `northstar-student-files-2026`. If IMDSv2 is required, verify the instance metadata response hop limit is `2` so the backend container can receive role credentials ([AWS metadata options](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-options.html)).
+3. Back up PostgreSQL and the current `backend/uploads` directory before changing the running application.
+4. Run `docker compose build backend frontend` and `docker compose up -d --build`. Do not run migrations for this S3 change.
+5. Check `docker compose ps` and `docker compose logs --tail=100 backend`, then verify admin login, file upload, display, playback, replacement, and deletion.
+
+The GitHub deployment remains separate. This change removes the automatic migration command from its SSM deployment command; it does not alter the database or deploy from Codex.
+
+### Safe migration of existing local uploads
+
+Existing database object keys can be reused as S3 keys; no student row update is needed. Keep `S3_PREFER_REMOTE=false` until migration verification passes. On EC2, use a maintenance window to pause uploads, back up PostgreSQL and `backend/uploads`, then copy the legacy directory without a delete option:
+
+```bash
+aws s3 sync /home/ubuntu/devops_project/backend/uploads/students \
+  s3://northstar-student-files-2026/students
 ```
 
-The GitHub OIDC/SSM deployment configuration is unchanged.
-
-The GitHub SSM deployment applies migrations after bringing up the existing database service and before restarting application services. The additive migration ensures the three file key columns exist on existing student rows and copies any current keys from `student_files`; that table remains in place for file metadata and compatibility. Existing student rows and PostgreSQL volumes are preserved.
+Compare local and S3 object counts, sizes, and SHA-256 hashes for every existing file. Keep the local directory and backups intact until all comparisons pass and an admin has confirmed profile images, marks cards, and videos load from S3. Then set `S3_PREFER_REMOTE=true` in the existing root `.env` and restart only the backend with `docker compose up -d --no-deps backend`. The local files remain available as a backup; remove them only as a separately reviewed cleanup after the S3 copy has been in production and verified.

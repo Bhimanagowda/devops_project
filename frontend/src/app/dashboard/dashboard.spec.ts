@@ -165,7 +165,7 @@ describe('StudentDashboard add student', () => {
     dashboard.studentFiles[88] = {
       profile: { available: false, filename: null, content_type: null, size_bytes: null, progress: 0, uploading: false, error: '' },
       'marks-card': { available: false, filename: null, content_type: null, size_bytes: null, progress: 0, uploading: false, error: '' },
-      video: { available: true, filename: 'student.mp4', content_type: 'video/mp4', size_bytes: 32, progress: 0, uploading: false, error: '' }
+      video: { available: true, filename: 'student.mp4', content_type: 'video/mp4', size_bytes: 32, urlExpiresAt: Date.now() - 1, progress: 0, uploading: false, error: '' }
     };
 
     dashboard.openStudentFile(88, 'video');
@@ -181,5 +181,32 @@ describe('StudentDashboard add student', () => {
     expect(player).not.toBeNull();
     expect(player.getAttribute('src')).toBe('/api/students/88/files/video/content');
     expect(dashboard.filePreview?.studentId).toBe(88);
+  });
+
+  it('requests a fresh secure URL when a preview media URL expires', () => {
+    const fixture = TestBed.createComponent(StudentDashboard);
+    const dashboard = fixture.componentInstance;
+    dashboard.studentFiles[89] = {
+      profile: { available: false, filename: null, content_type: null, size_bytes: null, progress: 0, uploading: false, error: '' },
+      'marks-card': { available: false, filename: null, content_type: null, size_bytes: null, progress: 0, uploading: false, error: '' },
+      video: { available: true, filename: 'student.mp4', content_type: 'video/mp4', size_bytes: 32, progress: 0, uploading: false, error: '' }
+    };
+    dashboard.filePreview = {
+      studentId: 89,
+      studentName: 'Preview Student',
+      type: 'video',
+      url: 'https://s3.example.test/expired'
+    };
+
+    dashboard.refreshFilePreviewUrl();
+    http.expectOne('/api/students/89/files/video/url').flush({
+      success: true,
+      message: 'Student file link created',
+      data: { url: 'https://s3.example.test/refreshed', expires_in: 300 }
+    });
+
+    expect(dashboard.filePreview?.url).toBe('https://s3.example.test/refreshed');
+    expect(dashboard.getStudentFile(89, 'video').url).toBe('https://s3.example.test/refreshed');
+    expect(dashboard.getStudentFile(89, 'video').urlExpiresAt).toBeGreaterThan(Date.now());
   });
 });

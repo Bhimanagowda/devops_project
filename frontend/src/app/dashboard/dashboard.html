@@ -132,8 +132,8 @@
       <div class="file-preview-backdrop" *ngIf="filePreview" (click)="closeFilePreview()" role="presentation">
         <section class="file-preview-dialog" role="dialog" aria-modal="true" [attr.aria-label]="fileLabel(filePreview.type) + ' for ' + filePreview.studentName" (click)="$event.stopPropagation()">
           <header><div><span class="section-kicker">STUDENT ID · {{ filePreview.studentId }}</span><h2>{{ fileLabel(filePreview.type) }}</h2><p>{{ filePreview.studentName }}</p></div><button type="button" aria-label="Close preview" (click)="closeFilePreview()">×</button></header>
-          <video *ngIf="filePreview.type === 'video'" controls autoplay [src]="filePreview.url">Your browser does not support video playback.</video>
-          <img *ngIf="filePreview.type === 'profile' || getStudentFile(filePreview.studentId, filePreview.type).content_type?.startsWith('image/')" [src]="filePreview.url" [alt]="fileLabel(filePreview.type) + ' for ' + filePreview.studentName">
+          <video *ngIf="filePreview.type === 'video'" controls autoplay [src]="filePreview.url" (error)="refreshFilePreviewUrl()">Your browser does not support video playback.</video>
+          <img *ngIf="filePreview.type === 'profile' || getStudentFile(filePreview.studentId, filePreview.type).content_type?.startsWith('image/')" [src]="filePreview.url" [alt]="fileLabel(filePreview.type) + ' for ' + filePreview.studentName" (error)="refreshFilePreviewUrl()">
           <button class="file-secondary-button" type="button" (click)="downloadStudentFile(filePreview.studentId, filePreview.type)">Download file</button>
         </section>
       </div>

@@ -4,7 +4,10 @@ import secrets
 import sys
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 from unittest.mock import patch
+
+from sqlalchemy import event
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("SECRET_KEY", secrets.token_urlsafe(32))
@@ -13,6 +16,50 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as backend  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
+from storage import S3Storage, StorageError  # noqa: E402
+
+
+class FakeS3Client:
+    def __init__(self):
+        self.objects = {}
+        self.events = []
+        self.put_count = 0
+        self.fail_put_number = None
+        self.fail_delete = False
+        self.fail_presign = False
+        self.presign_requests = []
+
+    def put_object(self, Bucket, Key, Body, ContentLength, ContentType, ServerSideEncryption):
+        self.put_count += 1
+        self.events.append(("put", Key))
+        if self.fail_put_number == self.put_count:
+            raise StorageError("mock S3 upload failure")
+        Body.seek(0)
+        self.objects[(Bucket, Key)] = {
+            "body": Body.read(),
+            "content_type": ContentType,
+            "size": ContentLength,
+            "encryption": ServerSideEncryption,
+        }
+        Body.seek(0)
+        return {"ETag": '"test"'}
+
+    def delete_object(self, Bucket, Key):
+        self.events.append(("delete", Key))
+        if self.fail_delete:
+            raise StorageError("mock S3 delete failure")
+        self.objects.pop((Bucket, Key), None)
+        return {}
+
+    def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+        self.events.append(("presign", Params["Key"]))
+        if self.fail_presign:
+            raise StorageError("mock presigning failure")
+        self.presign_requests.append((ClientMethod, Params, ExpiresIn))
+        return (
+            f"https://s3.ap-south-2.amazonaws.com/{Params['Bucket']}/{quote(Params['Key'])}"
+            f"?X-Amz-Expires={ExpiresIn}&signature=test"
+        )
 
 
 class StudentApiTests(unittest.TestCase):
@@ -22,15 +69,32 @@ class StudentApiTests(unittest.TestCase):
             TESTING=True,
             MAX_IMAGE_UPLOAD_BYTES=64,
             MAX_VIDEO_UPLOAD_BYTES=128,
+            S3_PRESIGNED_URL_TTL=300,
         )
 
     def setUp(self):
         self.upload_root = Path(__file__).resolve().parents[1] / "uploads" / ".tests"
         self.upload_root.mkdir(parents=True, exist_ok=True)
         self.created_local_files = []
-        backend.app.config["UPLOAD_ROOT"] = self.upload_root
+        self.fake_s3 = FakeS3Client()
+        backend.app.config.update(
+            UPLOAD_ROOT=self.upload_root,
+            AWS_S3_BUCKET="test-private-student-files",
+            AWS_REGION="ap-south-2",
+            S3_PREFER_REMOTE=False,
+            S3_CLIENT=self.fake_s3,
+        )
         self.app_context = backend.app.app_context()
         self.app_context.push()
+        engine = backend.db.engine
+        if engine.dialect.name == "sqlite" and not getattr(engine, "_test_fk_listener_added", False):
+            def enable_sqlite_foreign_keys(connection, _record):
+                cursor = connection.cursor()
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.close()
+
+            event.listen(engine, "connect", enable_sqlite_foreign_keys)
+            engine._test_fk_listener_added = True
         backend.db.session.remove()
         backend.db.drop_all()
         backend.db.create_all()
@@ -85,19 +149,12 @@ class StudentApiTests(unittest.TestCase):
         return ""
 
     def upload(self, file_type, filename, payload):
-        response = self.client.post(
+        return self.client.post(
             f"/api/students/{self.student_id}/files/{file_type}",
             data={"file": (io.BytesIO(payload), filename)},
             content_type="multipart/form-data",
             headers={"X-CSRF-Token": self.csrf_token},
         )
-        if response.status_code in (200, 201):
-            student = backend.db.session.get(backend.Student, self.student_id)
-            key_field = backend.FILE_TYPES[file_type]["student_key_field"]
-            path = backend.local_file_path(self.student_id, file_type, getattr(student, key_field))
-            if path is not None:
-                self.created_local_files.append(path)
-        return response
 
     def create_with_files(self, **overrides):
         payload = {
@@ -110,20 +167,11 @@ class StudentApiTests(unittest.TestCase):
             "student_video": (io.BytesIO(self.video_mp4()), "intro.mp4", "video/mp4"),
         }
         payload.update(overrides)
-        response = self.client.post(
+        return self.client.post(
             "/api/students",
             data=payload,
             headers={"X-CSRF-Token": self.csrf_token},
         )
-        if response.status_code == 201:
-            student = backend.db.session.get(backend.Student, response.get_json()["data"]["id"])
-            for file_type, spec in backend.FILE_TYPES.items():
-                path = backend.local_file_path(
-                    student.id, file_type, getattr(student, spec["student_key_field"])
-                )
-                if path is not None:
-                    self.created_local_files.append(path)
-        return response
 
     def test_admin_login_invalid_login_logout_and_session_validation(self):
         anonymous = backend.app.test_client()
@@ -187,10 +235,12 @@ class StudentApiTests(unittest.TestCase):
         )
         self.assertEqual(updated.status_code, 200)
         self.assertEqual(updated.get_json()["data"]["student_name"], "Ravi Kumar")
-        deleted = self.client.delete(f"/api/students/{student_id}", headers={"X-CSRF-Token": self.csrf_token})
+        deleted = self.client.delete(
+            f"/api/students/{student_id}", headers={"X-CSRF-Token": self.csrf_token}
+        )
         self.assertEqual(deleted.status_code, 200)
 
-    def test_multipart_create_saves_student_keys_and_serves_all_files(self):
+    def test_multipart_create_uploads_all_files_to_s3_and_keeps_api_contract(self):
         response = self.create_with_files()
         self.assertEqual(response.status_code, 201)
         result = response.get_json()["data"]
@@ -209,15 +259,17 @@ class StudentApiTests(unittest.TestCase):
         for key_field, (file_type, content, url_field) in expected.items():
             with self.subTest(file_type=file_type):
                 key = getattr(created, key_field)
-                self.assertTrue(key.startswith(f"students/{created.id}/{file_type}/"))
-                file_path = Path(backend.app.config["UPLOAD_ROOT"], *key.split("/"))
-                self.assertEqual(file_path.read_bytes(), content)
+                self.assertRegex(key, rf"^students/{created.id}/{file_type}/[0-9a-f]{{32}}\.")
+                self.assertEqual(self.fake_s3.objects[("test-private-student-files", key)]["body"], content)
                 self.assertEqual(getattr(metadata, key_field), key)
                 self.assertEqual(result[url_field], f"/api/students/{created.id}/files/{file_type}/content")
+                url_response = self.client.get(f"/api/students/{created.id}/files/{file_type}/url")
+                self.assertEqual(url_response.status_code, 200)
+                self.assertEqual(url_response.get_json()["data"]["expires_in"], 300)
+                self.assertIn("X-Amz-Expires=300", url_response.get_json()["data"]["url"])
                 served = self.client.get(result[url_field])
-                self.assertEqual(served.status_code, 200)
-                self.assertEqual(served.data, content)
-                served.close()
+                self.assertEqual(served.status_code, 302)
+                self.assertIn("signature=test", served.headers["Location"])
 
         fetched = self.client.get(f"/api/students/{created.id}").get_json()["data"]
         self.assertEqual(fetched["profile_image_url"], result["profile_image_url"])
@@ -240,32 +292,21 @@ class StudentApiTests(unittest.TestCase):
         self.assertIn("marks card must be", pdf_marks.get_json()["message"])
         self.assertEqual(backend.Student.query.count(), 1)
 
-    def test_multipart_create_rolls_back_student_and_files_when_database_commit_fails(self):
-        students_root = backend.app.config["UPLOAD_ROOT"] / "students"
-        files_before = {path for path in students_root.rglob("*") if path.is_file()} if students_root.exists() else set()
+    def test_multipart_create_rolls_back_student_and_s3_objects_when_database_commit_fails(self):
+        objects_before = dict(self.fake_s3.objects)
         with patch.object(backend.db.session, "commit", side_effect=SQLAlchemyError("database unavailable")):
             response = self.create_with_files()
         self.assertEqual(response.status_code, 500)
         self.assertEqual(backend.Student.query.count(), 1)
-        files_after = {path for path in students_root.rglob("*") if path.is_file()} if students_root.exists() else set()
-        self.assertEqual(files_after, files_before)
+        self.assertEqual(self.fake_s3.objects, objects_before)
 
-    def test_multipart_create_removes_earlier_files_when_a_later_storage_write_fails(self):
-        students_root = backend.app.config["UPLOAD_ROOT"] / "students"
-        files_before = {path for path in students_root.rglob("*") if path.is_file()} if students_root.exists() else set()
-        original_save = backend.save_upload_locally
-
-        def fail_marks_card(upload, student_id, file_type, extension):
-            if file_type == "marks-card":
-                raise PermissionError("read only")
-            return original_save(upload, student_id, file_type, extension)
-
-        with patch.object(backend, "save_upload_locally", side_effect=fail_marks_card):
-            response = self.create_with_files()
+    def test_multipart_create_cleans_prior_uploads_when_a_later_s3_write_fails(self):
+        self.fake_s3.fail_put_number = 2
+        response = self.create_with_files()
         self.assertEqual(response.status_code, 503)
         self.assertEqual(backend.Student.query.count(), 1)
-        files_after = {path for path in students_root.rglob("*") if path.is_file()} if students_root.exists() else set()
-        self.assertEqual(files_after, files_before)
+        self.assertEqual(self.fake_s3.objects, {})
+        self.assertEqual([event[0] for event in self.fake_s3.events], ["put", "put", "delete", "delete"])
 
     def test_unauthenticated_student_file_requests_return_401(self):
         anonymous = backend.app.test_client()
@@ -283,102 +324,96 @@ class StudentApiTests(unittest.TestCase):
 
     def test_upload_retrieve_and_delete_all_file_types(self):
         uploads = [
-            ("profile", "profile.jpg", self.image_jpeg(), "profile"),
-            ("marks-card", "marks.png", self.image_png(), "marks-card"),
-            ("marks-card", "marks.pdf", self.marks_pdf(), "marks-card"),
-            ("video", "student.mp4", self.video_mp4(), "video"),
+            ("profile", "profile.jpg", self.image_jpeg()),
+            ("marks-card", "marks.png", self.image_png()),
+            ("marks-card", "marks.pdf", self.marks_pdf()),
+            ("video", "student.mp4", self.video_mp4()),
         ]
-        for file_type, filename, payload, prefix in uploads:
-            with self.subTest(file_type=file_type):
+        key_fields = {"profile": "profile_image_key", "marks-card": "marks_card_key", "video": "video_key"}
+        for file_type, filename, payload in uploads:
+            with self.subTest(file_type=file_type, filename=filename):
                 response = self.upload(file_type, filename, payload)
                 self.assertEqual(response.status_code, 201)
-                storage_key = getattr(backend.db.session.get(backend.Student, self.student_id), {
-                    "profile": "profile_image_key",
-                    "marks-card": "marks_card_key",
-                    "video": "video_key",
-                }[file_type])
-                self.assertTrue(storage_key.startswith(f"students/{self.student_id}/{prefix}/"))
-                self.assertRegex(storage_key.rsplit("/", 1)[-1], r"^[0-9a-f]{32}\.")
-                disk_path = Path(backend.app.config["UPLOAD_ROOT"], *storage_key.split("/"))
-                self.assertTrue(disk_path.is_file())
-                self.assertEqual(disk_path.read_bytes(), payload)
-                metadata_row = backend.db.session.get(backend.StudentFile, self.student_id)
-                self.assertEqual(getattr(metadata_row, {
-                    "profile": "profile_image_key",
-                    "marks-card": "marks_card_key",
-                    "video": "video_key",
-                }[file_type]), storage_key)
+                student = backend.db.session.get(backend.Student, self.student_id)
+                storage_key = getattr(student, key_fields[file_type])
+                self.assertTrue(storage_key.startswith(f"students/{self.student_id}/{file_type}/"))
+                self.assertEqual(self.fake_s3.objects[("test-private-student-files", storage_key)]["body"], payload)
 
+                metadata_row = backend.db.session.get(backend.StudentFile, self.student_id)
+                self.assertEqual(getattr(metadata_row, key_fields[file_type]), storage_key)
                 files = self.client.get(f"/api/students/{self.student_id}/files").get_json()["data"]
                 self.assertTrue(files[file_type]["available"])
                 self.assertNotIn("key", files[file_type])
+                self.assertEqual(files[file_type]["filename"], filename)
+
                 url_response = self.client.get(f"/api/students/{self.student_id}/files/{file_type}/url")
                 self.assertEqual(url_response.status_code, 200)
                 content_url = url_response.get_json()["data"]["url"]
-                self.assertEqual(content_url, f"/api/students/{self.student_id}/files/{file_type}/content")
-                retrieved = self.client.get(content_url)
-                self.assertEqual(retrieved.status_code, 200)
-                self.assertEqual(retrieved.data, payload)
-                retrieved.close()
+                self.assertTrue(content_url.startswith("https://s3.ap-south-2.amazonaws.com/"))
+                self.assertEqual(url_response.get_json()["data"]["expires_in"], 300)
                 download = self.client.get(f"/api/students/{self.student_id}/files/{file_type}/url?download=true")
-                download_response = self.client.get(download.get_json()["data"]["url"])
-                self.assertEqual(download_response.status_code, 200)
-                self.assertIn("attachment", download_response.headers["Content-Disposition"])
-                download_response.close()
+                self.assertEqual(download.status_code, 200)
+                self.assertIn("attachment", self.fake_s3.presign_requests[-1][1]["ResponseContentDisposition"])
 
                 deleted = self.client.delete(
                     f"/api/students/{self.student_id}/files/{file_type}",
                     headers={"X-CSRF-Token": self.csrf_token},
                 )
                 self.assertEqual(deleted.status_code, 200)
-                self.assertFalse(disk_path.exists())
-                self.assertIsNone(getattr(backend.db.session.get(backend.Student, self.student_id), {
-                    "profile": "profile_image_key",
-                    "marks-card": "marks_card_key",
-                    "video": "video_key",
-                }[file_type]))
+                self.assertNotIn(("test-private-student-files", storage_key), self.fake_s3.objects)
+                self.assertIsNone(getattr(backend.db.session.get(backend.Student, self.student_id), key_fields[file_type]))
+
+    def test_replacement_uploads_new_object_commits_metadata_then_deletes_old_s3_object(self):
+        first = self.upload("profile", "first.jpg", self.image_jpeg())
+        self.assertEqual(first.status_code, 201)
+        student = backend.db.session.get(backend.Student, self.student_id)
+        old_key = student.profile_image_key
+        self.assertIn(("test-private-student-files", old_key), self.fake_s3.objects)
+        self.fake_s3.events.clear()
+
+        original_commit = backend.db.session.commit
+
+        def observed_commit():
+            self.fake_s3.events.append(("commit", "metadata"))
+            return original_commit()
+
+        with patch.object(backend.db.session, "commit", side_effect=observed_commit):
+            replaced = self.upload("profile", "replacement.png", self.image_png())
+        self.assertEqual(replaced.status_code, 200)
+        new_key = backend.db.session.get(backend.Student, self.student_id).profile_image_key
+        self.assertNotEqual(old_key, new_key)
+        self.assertNotIn(("test-private-student-files", old_key), self.fake_s3.objects)
+        self.assertEqual(self.fake_s3.objects[("test-private-student-files", new_key)]["body"], self.image_png())
+        self.assertEqual([event[0] for event in self.fake_s3.events], ["put", "commit", "delete"])
+
+    def test_replacement_keeps_old_object_when_metadata_commit_fails(self):
+        self.assertEqual(self.upload("profile", "first.jpg", self.image_jpeg()).status_code, 201)
+        old_key = backend.db.session.get(backend.Student, self.student_id).profile_image_key
+        old_object = self.fake_s3.objects[("test-private-student-files", old_key)]
+        with patch.object(backend.db.session, "commit", side_effect=SQLAlchemyError("database unavailable")):
+            response = self.upload("profile", "replacement.png", self.image_png())
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(backend.db.session.get(backend.Student, self.student_id).profile_image_key, old_key)
+        self.assertEqual(self.fake_s3.objects, {("test-private-student-files", old_key): old_object})
 
     def test_marks_card_accepts_a_valid_pdf(self):
         response = self.upload("marks-card", "marks-card.pdf", self.marks_pdf())
         self.assertEqual(response.status_code, 201)
         stored_key = backend.db.session.get(backend.Student, self.student_id).marks_card_key
         self.assertTrue(stored_key.endswith(".pdf"))
-        disk_path = Path(backend.app.config["UPLOAD_ROOT"], *stored_key.split("/"))
-        self.assertTrue(disk_path.is_file())
+        self.assertEqual(self.fake_s3.objects[("test-private-student-files", stored_key)]["body"], self.marks_pdf())
         metadata = self.client.get(f"/api/students/{self.student_id}/files").get_json()["data"]["marks-card"]
         self.assertTrue(metadata["available"])
         self.assertEqual(metadata["content_type"], "application/pdf")
-        pdf_response = self.client.get(f"/api/students/{self.student_id}/files/marks-card/content")
-        self.assertEqual(pdf_response.mimetype, "application/pdf")
-        pdf_response.close()
-
-    def test_replacement_uploads_new_key_before_removing_old_object(self):
-        cases = [
-            ("profile", "first.jpg", self.image_jpeg(), "replacement.png", self.image_png()),
-            ("marks-card", "first.png", self.image_png(), "replacement.jpg", self.image_jpeg()),
-            ("video", "first.mp4", self.video_mp4(), "replacement.mp4", self.video_mp4() + b"new"),
-        ]
-        for file_type, old_name, old_body, new_name, new_body in cases:
-            with self.subTest(file_type=file_type):
-                self.assertEqual(self.upload(file_type, old_name, old_body).status_code, 201)
-                student = backend.db.session.get(backend.Student, self.student_id)
-                key_field = {"profile": "profile_image_key", "marks-card": "marks_card_key", "video": "video_key"}[file_type]
-                old_key = getattr(student, key_field)
-                old_path = Path(backend.app.config["UPLOAD_ROOT"], *old_key.split("/"))
-                self.assertTrue(old_path.is_file())
-                self.assertEqual(self.upload(file_type, new_name, new_body).status_code, 200)
-                self.assertFalse(old_path.exists())
-                new_key = getattr(backend.db.session.get(backend.Student, self.student_id), key_field)
-                self.assertNotEqual(old_key, new_key)
-                new_path = Path(backend.app.config["UPLOAD_ROOT"], *new_key.split("/"))
-                self.assertEqual(new_path.read_bytes(), new_body)
-                metadata = self.client.get(f"/api/students/{self.student_id}/files").get_json()["data"][file_type]
-                self.assertEqual(metadata["filename"], new_name)
+        link = self.client.get(f"/api/students/{self.student_id}/files/marks-card/url")
+        self.assertEqual(link.status_code, 200)
+        self.assertEqual(self.fake_s3.presign_requests[-1][1]["ResponseContentType"], "application/pdf")
 
     def test_invalid_oversized_and_missing_student_files(self):
         self.assertEqual(self.upload("profile", "not-image.gif", self.image_png()).status_code, 400)
         self.assertEqual(self.upload("profile", "not-image.pdf", self.marks_pdf()).status_code, 400)
         self.assertEqual(self.upload("marks-card", "not-image.jpg", b"not image data").status_code, 400)
+        self.assertEqual(self.upload("profile", "empty.jpg", b"").status_code, 400)
 
         backend.app.config["MAX_IMAGE_UPLOAD_BYTES"] = 10
         oversized = self.upload("profile", "large.png", self.image_png())
@@ -402,18 +437,171 @@ class StudentApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(self.client.get(f"/api/students/{missing_id}/files").status_code, 404)
 
-    def test_new_local_upload_is_removed_when_metadata_commit_fails(self):
-        with patch.object(backend.db.session, "commit", side_effect=SQLAlchemyError("database unavailable")):
-            response = self.upload("profile", "photo.jpg", self.image_jpeg())
-        self.assertEqual(response.status_code, 500)
-        profile_dir = Path(backend.app.config["UPLOAD_ROOT"], "students", str(self.student_id), "profile")
-        self.assertEqual(list(profile_dir.glob("*")), [])
+    def test_legacy_local_uploads_remain_viewable_and_are_never_deleted_by_application(self):
+        object_key = f"students/{self.student_id}/profile/legacy.jpg"
+        path = backend.local_file_path(self.student_id, "profile", object_key)
+        self.assertIsNotNone(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.image_jpeg())
+        self.created_local_files.append(path)
+        metadata = backend.StudentFile(
+            student_id=self.student_id,
+            profile_image_key=object_key,
+            profile_image_filename="legacy.jpg",
+            profile_image_content_type="image/jpeg",
+            profile_image_size_bytes=len(self.image_jpeg()),
+        )
+        student = backend.db.session.get(backend.Student, self.student_id)
+        student.profile_image_key = object_key
+        backend.db.session.add(metadata)
+        backend.db.session.commit()
 
-    def test_local_storage_write_failure_returns_clear_service_error(self):
-        with patch.object(backend, "save_upload_locally", side_effect=PermissionError("read only")):
-            response = self.upload("profile", "photo.jpg", self.image_jpeg())
-        self.assertEqual(response.status_code, 503)
-        self.assertIn("not writable", response.get_json()["message"])
+        url = self.client.get(f"/api/students/{self.student_id}/files/profile/url").get_json()["data"]
+        self.assertEqual(url["expires_in"], 0)
+        self.assertEqual(url["url"], f"/api/students/{self.student_id}/files/profile/content")
+        content = self.client.get(url["url"])
+        self.assertEqual(content.data, self.image_jpeg())
+        content.close()
+
+        self.fake_s3.objects[("test-private-student-files", object_key)] = {
+            "body": self.image_jpeg(), "content_type": "image/jpeg", "size": len(self.image_jpeg())
+        }
+        backend.app.config["S3_PREFER_REMOTE"] = True
+        migrated_url = self.client.get(f"/api/students/{self.student_id}/files/profile/url").get_json()["data"]
+        self.assertEqual(migrated_url["expires_in"], 300)
+        self.assertIn("signature=test", migrated_url["url"])
+        self.assertTrue(path.exists())
+        backend.app.config["S3_PREFER_REMOTE"] = False
+
+        self.assertEqual(self.upload("profile", "new.png", self.image_png()).status_code, 200)
+        self.assertTrue(path.exists())
+        current_key = backend.db.session.get(backend.Student, self.student_id).profile_image_key
+        self.assertNotIn(("test-private-student-files", object_key), self.fake_s3.objects)
+        self.assertIn(("test-private-student-files", current_key), self.fake_s3.objects)
+
+    def test_student_delete_removes_s3_objects_but_preserves_legacy_local_uploads(self):
+        uploaded = self.upload("profile", "profile.jpg", self.image_jpeg())
+        self.assertEqual(uploaded.status_code, 201)
+        key = backend.db.session.get(backend.Student, self.student_id).profile_image_key
+        response = self.client.delete(
+            f"/api/students/{self.student_id}", headers={"X-CSRF-Token": self.csrf_token}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(backend.db.session.get(backend.Student, self.student_id))
+        self.assertNotIn(("test-private-student-files", key), self.fake_s3.objects)
+        self.assertIsNone(backend.db.session.get(backend.StudentFile, self.student_id))
+
+    def test_s3_delete_failure_is_logged_and_does_not_restore_deleted_student_record(self):
+        self.assertEqual(self.upload("profile", "profile.jpg", self.image_jpeg()).status_code, 201)
+        self.fake_s3.fail_delete = True
+        with self.assertLogs(backend.logger, level="ERROR") as logs:
+            response = self.client.delete(
+                f"/api/students/{self.student_id}", headers={"X-CSRF-Token": self.csrf_token}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("cleanup", response.get_json()["message"])
+        self.assertIsNone(backend.db.session.get(backend.Student, self.student_id))
+        self.assertTrue(any("S3 student file cleanup failed" in line for line in logs.output))
+
+    def test_s3_storage_failures_return_service_errors(self):
+        self.fake_s3.fail_put_number = 1
+        upload_error = self.upload("profile", "photo.jpg", self.image_jpeg())
+        self.assertEqual(upload_error.status_code, 503)
+
+        self.fake_s3.fail_put_number = None
+        self.assertEqual(self.upload("profile", "photo.jpg", self.image_jpeg()).status_code, 201)
+        self.fake_s3.fail_presign = True
+        presign_error = self.client.get(f"/api/students/{self.student_id}/files/profile/url")
+        self.assertEqual(presign_error.status_code, 503)
+
+
+class S3StorageStubberTests(unittest.TestCase):
+    def setUp(self):
+        # These random values are local test signing inputs only; Stubber intercepts every request.
+        import boto3
+        from botocore.stub import Stubber
+
+        self.client = boto3.client(
+            "s3",
+            region_name="ap-south-2",
+            aws_access_key_id=secrets.token_hex(16),
+            aws_secret_access_key=secrets.token_hex(32),
+        )
+        self.storage = S3Storage("test-private-student-files", "ap-south-2", self.client)
+        self.Stubber = Stubber
+
+    def test_upload_uses_s3_put_object_and_preserves_content_metadata(self):
+        from botocore.stub import ANY
+
+        payload = b"\x89PNG\r\n\x1a\nimage-data"
+        stream = io.BytesIO(payload)
+        key = "students/42/profile/unique.png"
+        expected = {
+            "Bucket": "test-private-student-files",
+            "Key": key,
+            "Body": ANY,
+            "ContentLength": len(payload),
+            "ContentType": "image/png",
+            "ServerSideEncryption": "AES256",
+        }
+        with self.Stubber(self.client) as stubber:
+            stubber.add_response("put_object", {"ETag": '"stubbed"'}, expected)
+            self.storage.upload(stream, key, "image/png", len(payload))
+            stubber.assert_no_pending_responses()
+        self.assertEqual(stream.tell(), 0)
+
+    def test_presigned_get_url_is_short_lived_and_sets_inline_or_attachment(self):
+        url = self.storage.presigned_get_url(
+            "students/42/video/unique.mp4", "video/mp4", "intro.mp4", expires_in=300
+        )
+        self.assertIn("X-Amz-Expires=300", url)
+        self.assertIn("/students/42/video/unique.mp4?", url)
+        download_url = self.storage.presigned_get_url(
+            "students/42/video/unique.mp4", "video/mp4", "intro.mp4", download=True, expires_in=300
+        )
+        self.assertIn("attachment", download_url)
+
+    def test_content_disposition_filename_escapes_quotes_and_backslashes_and_removes_newlines(self):
+        class PresignRecorder:
+            def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+                self.params = Params
+                return "https://example.test/signed"
+
+        recorder = PresignRecorder()
+        storage = S3Storage("test-private-student-files", "ap-south-2", recorder)
+        cases = (
+            ('report "final".png', r'inline; filename="report \"final\".png"'),
+            (r"C:\reports\final.png", r'inline; filename="C:\\reports\\final.png"'),
+            ("report\r\nInjected: yes.png", 'inline; filename="reportInjected: yes.png"'),
+        )
+        for filename, expected in cases:
+            with self.subTest(filename=filename):
+                storage.presigned_get_url("students/42/profile/file.png", "image/png", filename)
+                disposition = recorder.params["ResponseContentDisposition"]
+                self.assertEqual(disposition, expected)
+                self.assertNotIn("\r", disposition)
+                self.assertNotIn("\n", disposition)
+
+    def test_content_disposition_uses_fallback_for_empty_sanitized_filename(self):
+        class PresignRecorder:
+            def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):
+                self.params = Params
+                return "https://example.test/signed"
+
+        recorder = PresignRecorder()
+        storage = S3Storage("test-private-student-files", "ap-south-2", recorder)
+        storage.presigned_get_url("students/42/profile/file.png", "image/png", " \r\n ")
+        self.assertEqual(
+            recorder.params["ResponseContentDisposition"],
+            'inline; filename="student-file"',
+        )
+
+    def test_delete_uses_s3_delete_object(self):
+        expected = {"Bucket": "test-private-student-files", "Key": "students/42/profile/unique.png"}
+        with self.Stubber(self.client) as stubber:
+            stubber.add_response("delete_object", {}, expected)
+            self.storage.delete(expected["Key"])
+            stubber.assert_no_pending_responses()
 
 
 if __name__ == "__main__":

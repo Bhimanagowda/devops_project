@@ -78,7 +78,7 @@ jobs:
           cat > commands.json <<'JSON'
           {
             "commands": [
-              "sudo -u ubuntu -H bash -lc 'cd /home/ubuntu/devops_project && git pull --ff-only origin main && docker compose up -d db && docker compose build backend && docker compose run --rm backend flask --app app db upgrade && docker compose up -d --build'"
+              "sudo -u ubuntu -H bash -lc 'cd /home/ubuntu/devops_project && git pull --ff-only origin main && docker compose up -d db && docker compose up -d --build'"
             ]
           }
           JSON
