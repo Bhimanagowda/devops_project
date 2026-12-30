@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import app as backend  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 from werkzeug.security import generate_password_hash  # noqa: E402
-from storage import S3Storage, StorageError  # noqa: E402
+from storage import S3Storage, StorageError, _client_for_region  # noqa: E402
 
 
 class FakeS3Client:
@@ -524,6 +524,7 @@ class S3StorageStubberTests(unittest.TestCase):
         self.client = boto3.client(
             "s3",
             region_name="ap-south-2",
+            endpoint_url="https://s3.ap-south-2.amazonaws.com",
             aws_access_key_id=secrets.token_hex(16),
             aws_secret_access_key=secrets.token_hex(32),
         )
@@ -556,10 +557,28 @@ class S3StorageStubberTests(unittest.TestCase):
         )
         self.assertIn("X-Amz-Expires=300", url)
         self.assertIn("/students/42/video/unique.mp4?", url)
+        self.assertIn("s3.ap-south-2.amazonaws.com", url)
         download_url = self.storage.presigned_get_url(
             "students/42/video/unique.mp4", "video/mp4", "intro.mp4", download=True, expires_in=300
         )
         self.assertIn("attachment", download_url)
+
+    def test_client_factory_builds_endpoint_from_configured_region_without_credentials(self):
+        region = "ca-central-1"
+        _client_for_region.cache_clear()
+        sentinel = object()
+        try:
+            with patch("storage.boto3.client", return_value=sentinel) as client_factory:
+                client = _client_for_region(region)
+        finally:
+            _client_for_region.cache_clear()
+
+        self.assertIs(client, sentinel)
+        client_factory.assert_called_once_with(
+            "s3",
+            region_name=region,
+            endpoint_url=f"https://s3.{region}.amazonaws.com",
+        )
 
     def test_content_disposition_filename_escapes_quotes_and_backslashes_and_removes_newlines(self):
         class PresignRecorder:

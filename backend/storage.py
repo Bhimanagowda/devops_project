@@ -22,7 +22,11 @@ def content_disposition_filename(filename):
 @lru_cache(maxsize=8)
 def _client_for_region(region):
     # boto3's default provider chain supplies local profiles or the EC2 role.
-    return boto3.client("s3", region_name=region)
+    return boto3.client(
+        "s3",
+        region_name=region,
+        endpoint_url=f"https://s3.{region}.amazonaws.com",
+    )
 
 
 class S3Storage:
